@@ -1,0 +1,161 @@
+<?php
+// 1. Database Connection
+$host = "localhost";
+$user = "root";
+$pass = "";
+$db   = "rebag";
+
+$conn = new mysqli($host, $user, $pass, $db);
+if ($conn->connect_error) die("Connection failed: " . $conn->connect_error);
+
+// 2. Logic: Get specific trace if a No Doc is clicked
+$selected_doc = isset($_GET['doc']) ? $_GET['doc'] : '';
+$search_query = isset($_GET['search']) ? $_GET['search'] : '';
+?>
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Internal Rebag Trace Tool</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdn.datatables.net/1.13.6/css/dataTables.bootstrap5.min.css">
+    <style>
+        body { background: #f8f9fa; padding: 20px; }
+        .trace-card { border-left: 5px solid #0d6efd; margin-bottom: 20px; }
+        .qty-in { color: green; font-weight: bold; }
+        .qty-out { color: red; font-weight: bold; }
+    </style>
+</head>
+<body>
+<div id="loader-overlay" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255,255,255,0.8); z-index: 9999; display: flex; align-items: center; justify-content: center;">
+    <div class="text-center">
+        <div class="spinner-border text-primary" role="status" style="width: 3rem; height: 3rem;"></div>
+        <p class="mt-2">Loading all records from 2023... please wait.</p>
+    </div>
+</div>
+<div class="container-fluid">
+    <h2 class="mb-4">📦 Inventory Backtrace Tool</h2>
+
+    <div class="card mb-4 shadow-sm">
+        <div class="card-body">
+            <form method="GET" class="row g-3">
+                <div class="col-md-10">
+                    <input type="text" name="search" class="form-control" placeholder="Search by Remark (e.g. Rebag XXX), Item Name, or Code..." value="<?php echo htmlspecialchars($search_query); ?>">
+                </div>
+                <div class="col-md-2">
+                    <button type="submit" class="btn btn-primary w-100">Find Records</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <?php if ($selected_doc): ?>
+    <div class="card shadow trace-card mb-4">
+        <div class="card-header bg-primary text-white">
+            <strong>Current Batch Trace: <?php echo htmlspecialchars($selected_doc); ?></strong>
+            <a href="trace_tool.php" class="btn btn-sm btn-light float-end">Close Trace</a>
+        </div>
+        <div class="card-body">
+            <table class="table table-bordered align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th>Item Code</th>
+                        <th>Item Name</th>
+                        <th>Qty In (Input)</th>
+                        <th>Qty Out (Output)</th>
+                        <th>UOM</th>
+                        <th>Staff</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php
+                    $stmt = $conn->prepare("SELECT * FROM rebag WHERE no_doc = ? ORDER BY qty_in DESC");
+                    $stmt->bind_param("s", $selected_doc);
+                    $stmt->execute();
+                    $res = $stmt->get_result();
+                    while($item = $res->fetch_assoc()): ?>
+                    <tr>
+                        <td><code><?php echo $item['kode_item']; ?></code></td>
+                        <td><?php echo $item['nama_item']; ?></td>
+                        <td class="qty-in"><?php echo $item['qty_in'] > 0 ? "+".$item['qty_in'] : "-"; ?></td>
+                        <td class="qty-out"><?php echo $item['qty_out'] > 0 ? "-".$item['qty_out'] : "-"; ?></td>
+                        <td><?php echo $item['uom']; ?></td>
+                        <td><span class="badge bg-secondary"><?php echo $item['oleh']; ?></span></td>
+                    </tr>
+                    <?php endwhile; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <?php endif; ?>
+
+    <div class="card shadow-sm">
+        <div class="card-body">
+            <table id="mainTable" class="table table-hover">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Doc Code</th>
+                        <th>Item Name</th>
+                        <th>Remark / Keterangan</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php
+                    // Search logic: finds rows based on keyword
+                    $sql = "SELECT r.* FROM rebag r ";
+                    if ($search_query) {
+                        $q = "%$search_query%";
+                        $sql .= " WHERE r.keterangan LIKE '$q' OR r.nama_item LIKE '$q' OR r.kode_item LIKE '$q' ";
+                    }
+                    $sql .= " ORDER BY r.tanggal DESC";
+                    
+                    $result = $conn->query($sql);
+                    while($row = $result->fetch_assoc()): ?>
+                    <tr>
+                        <td><?php echo $row['tanggal']; ?></td>
+                        <td><strong><?php echo $row['no_doc']; ?></strong></td>
+                        <td><?php echo $row['nama_item']; ?></td>
+                        <td><small class="text-muted"><?php echo $row['keterangan']; ?></small></td>
+                        <td>
+                            <a href="?doc=<?php echo $row['no_doc']; ?>&search=<?php echo urlencode($search_query); ?>" class="btn btn-sm btn-outline-primary">
+                                Trace Batch
+                            </a>
+                        </td>
+                    </tr>
+                    <?php endwhile; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script src="https://code.jquery.com/jquery-3.7.0.js"></script>
+<script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.6/js/dataTables.bootstrap5.min.js"></script>
+
+<script>
+    $(document).ready(function() {
+        $('#mainTable').DataTable({
+            "order": [[ 0, "desc" ]],
+            "pageLength": 10
+    });
+	// Initialize DataTable
+        var table = $('#mainTable').DataTable({
+            "order": [[ 0, "desc" ]],
+            "pageLength": 10,
+            "initComplete": function(settings, json) {
+                // This runs ONLY after all data is loaded and rendered
+                $('#loader-overlay').fadeOut();
+            }
+        });
+    });
+</script>
+</body>
+</html
+
+
+
+>
